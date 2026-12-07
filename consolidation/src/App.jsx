@@ -91,6 +91,97 @@ const parseToteList = (text) => {
   return { cells, found, placed: Object.keys(cells).length };
 };
 
+// Draws the dolly grid (title, DX numbers, totes only) onto a canvas.
+// Paste boxes, tote counters and "Clear dolly" links are not drawn.
+const renderDolliesCanvas = (title, dollies) => {
+  const S = 2; // sharpness
+  const pad = 16;
+  const titleH = 40;
+  const rownumW = 50;
+  const levelW = 36;
+  const cellW = 150;
+  const headH1 = 44;
+  const headH2 = 36;
+  const rowH = 34;
+  const cornerW = rownumW + levelW;
+
+  const W = pad * 2 + cornerW + cellW * 4;
+  const H = pad * 2 + titleH + headH1 + headH2 + rowH * 10;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = W * S;
+  canvas.height = H * S;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(S, S);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, W, H);
+
+  const box = (x, y, w, h, fill) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = "#1f2937";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x, y, w, h);
+  };
+
+  const text = (str, x, y, w, h, font, color = "#0f172a") => {
+    if (!str) return;
+    ctx.fillStyle = color;
+    ctx.font = font;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(str, x + w / 2, y + h / 2, w - 8);
+  };
+
+  ctx.fillStyle = "#0f172a";
+  ctx.font = "bold 18px Arial, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(title, pad, pad + titleH / 2);
+
+  const x0 = pad;
+  const y0 = pad + titleH;
+
+  box(x0, y0, cornerW, headH1 + headH2, "#ffffff");
+
+  [0, 1].forEach((d) => {
+    const x = x0 + cornerW + d * 2 * cellW;
+    box(x, y0, 2 * cellW, headH1, "#ffffff");
+    text(dollies[d].number, x, y0, 2 * cellW, headH1, "bold 18px Arial, sans-serif");
+  });
+
+  ["A", "B", "C", "D"].forEach((l, i) => {
+    const x = x0 + cornerW + i * cellW;
+    box(x, y0 + headH1, cellW, headH2, "#ffffff");
+    text(l, x, y0 + headH1, cellW, headH2, "bold 18px Arial, sans-serif");
+  });
+
+  const yRows = y0 + headH1 + headH2;
+  DOLLY_ROWS.forEach((row, r) => {
+    box(x0, yRows + r * 2 * rowH, rownumW, 2 * rowH, "#ffffff");
+    text(String(row), x0, yRows + r * 2 * rowH, rownumW, 2 * rowH, "bold 22px Arial, sans-serif");
+
+    DOLLY_LEVELS.forEach((level, li) => {
+      const y = yRows + (r * 2 + li) * rowH;
+      const fill = level === "A" ? "#d9d9d9" : "#ffffff";
+
+      box(x0 + rownumW, y, levelW, rowH, fill);
+      text(level, x0 + rownumW, y, levelW, rowH, "bold 12px Arial, sans-serif");
+
+      [0, 1, 2, 3].forEach((col) => {
+        const d = Math.floor(col / 2);
+        const key = `${col % 2}-${row}-${level}`;
+        const x = x0 + cornerW + col * cellW;
+        box(x, y, cellW, rowH, fill);
+        text(dollies[d].cells[key] || "", x, y, cellW, rowH, "13px Arial, sans-serif");
+      });
+    });
+  });
+
+  return canvas;
+};
+
 const removeSectionFromRoutes = (routes, consId, type) =>
   routes.map((r) => ({
     ...r,
@@ -291,6 +382,19 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
   const setCell = (idx, key, value) =>
     onChange(idx, { cells: { ...dollies[idx].cells, [key]: value } });
 
+  const handleCopyImage = async () => {
+    try {
+      const canvas = renderDolliesCanvas(title, dollies);
+      const blob = await new Promise((resolve) =>
+        canvas.toBlob(resolve, "image/png")
+      );
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      setMsg("Image copied to clipboard");
+    } catch {
+      setMsg("Copy failed - this browser blocked clipboard access");
+    }
+  };
+
   const dollyHead = (idx) => (
     <th colSpan={2}>
       <input
@@ -337,7 +441,7 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
         </h4>
         <p className="modal-hint">
           Type the DX number, then click the paste box and paste the DT list.
-          Click Save on the main screen to share with other computers.
+          Click Save on the main screen to share with other users.
         </p>
         <p className="dolly-msg">{msg}</p>
 
@@ -389,6 +493,9 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
         </table>
 
         <div className="modal-actions" style={{ marginTop: 14 }}>
+          <button className="btn btn-primary" onClick={handleCopyImage}>
+            Copy image
+          </button>
           <button className="btn btn-secondary" onClick={onClose}>
             Done
           </button>
@@ -896,8 +1003,7 @@ const App = () => {
               Clear everything?
             </h4>
             <p className="modal-text">
-              This clears the consignments and work area, including the saved
-              copy on all computers. This can't be undone.
+              This clears the consignments and work area, for all users. This can't be undone.
             </p>
             <div className="modal-actions">
               <button
