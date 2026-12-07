@@ -679,3 +679,149 @@ tr:hover td {
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+.section-link {
+  cursor: pointer;
+}
+.section-link:hover {
+  text-decoration: underline;
+}
+
+.dolly-count {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e0e7ff;
+  color: #3730a3;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.modal-wide {
+  max-width: 780px;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.modal-hint {
+  margin: 0 0 12px;
+  font-size: 0.78rem;
+  color: #64748b;
+}
+
+.dolly-msg {
+  min-height: 18px;
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #059669;
+}
+
+.dolly-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.8rem;
+  display: table;
+}
+
+.dolly-table th,
+.dolly-table td {
+  border: 1px solid #1f2937;
+  padding: 0;
+  background: #ffffff;
+}
+
+.dolly-table thead th {
+  position: static;
+  background: #ffffff;
+  text-transform: none;
+  letter-spacing: 0;
+  color: #0f172a;
+  padding: 4px;
+}
+
+.dolly-table tr.dolly-row-a td {
+  background: #d9d9d9;
+}
+
+.dolly-table .dolly-corner {
+  width: 78px;
+}
+
+.dolly-table .dolly-colhead {
+  text-align: center;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.dolly-table .dolly-rownum {
+  width: 44px;
+  text-align: center;
+  font-size: 1.3rem;
+  font-weight: 800;
+}
+
+.dolly-table .dolly-level {
+  width: 34px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.7rem;
+}
+
+.dolly-number {
+  width: 92%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.dolly-number:focus {
+  outline: 2px solid #6366f1;
+  border-color: transparent;
+}
+
+.dolly-head-meta {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.dolly-clear-btn {
+  border: none;
+  background: transparent;
+  color: #b91c1c;
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.dolly-clear-btn:hover {
+  text-decoration: underline;
+}
+
+.dolly-cell {
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  padding: 7px 3px;
+  font-size: 0.75rem;
+  text-align: center;
+  outline: none;
+}
+
+.dolly-cell:focus {
+  background: #eef2ff;
+}

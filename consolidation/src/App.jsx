@@ -46,6 +46,50 @@ const makeRoutes = (n) =>
     ],
   }));
 
+/* ---------- Dolly helpers ---------- */
+
+const DOLLY_ROWS = [1, 2, 3, 4, 5];
+const DOLLY_LEVELS = ["B", "A"];
+const DOLLY_CAPACITY = 20;
+
+const emptyDollies = () => [
+  { number: "", cells: {} },
+  { number: "", cells: {} },
+];
+
+const countTotes = (dollies) =>
+  (dollies || []).reduce(
+    (n, d) => n + Object.values(d.cells || {}).filter(Boolean).length,
+    0
+  );
+
+// Tote position code (e.g. "5B", "10F") -> grid cell.
+// Numbers 1-5 = first column, 6-10 = second column (rows 1-5).
+// Letter B = "B" line, F = "A" line. Change here if the mapping differs.
+const positionToCell = (num, letter) => {
+  if (num < 1 || num > 10) return null;
+  const side = num <= 5 ? 0 : 1;
+  const row = ((num - 1) % 5) + 1;
+  const l = letter.toUpperCase();
+  const level = l === "B" ? "B" : l === "F" ? "A" : null;
+  if (!level) return null;
+  return `${side}-${row}-${level}`;
+};
+
+// Reads "DT1127481 \n 5B \n 21:15" style blocks
+const parseToteList = (text) => {
+  const re = /([A-Za-z]{2}\d+)\s+(\d+)\s*([A-Za-z])(?![A-Za-z0-9])/g;
+  const cells = {};
+  let found = 0;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    found += 1;
+    const key = positionToCell(Number(match[2]), match[3]);
+    if (key) cells[key] = match[1].toUpperCase();
+  }
+  return { cells, found, placed: Object.keys(cells).length };
+};
+
 const removeSectionFromRoutes = (routes, consId, type) =>
   routes.map((r) => ({
     ...r,
@@ -193,10 +237,15 @@ const generateConsolidationSuggestions = (sectionsByShipment, routesNeeded) => {
   });
 };
 
-const SectionTag = ({ item, onRemove, title }) => (
+const SectionTag = ({ item, onRemove, onOpen, count, title }) => (
   <>
-    <span>
+    <span
+      className="section-link"
+      onClick={onOpen}
+      title="Click to record dollies and totes"
+    >
       <strong>{item.totes}</strong> Totes - {item.consignmentId} ({item.type})
+      {count > 0 && <span className="dolly-count">{count}</span>}
     </span>
     <button className="remove-btn" onClick={onRemove} title={title}>
       ✕
@@ -219,10 +268,132 @@ const ToteCell = React.memo(
   )
 );
 
+const DollyDialog = ({ title, dollies, onChange, onClose }) => {
+  const [msg, setMsg] = useState("");
+
+  const handlePaste = (idx, e) => {
+    const text = e.clipboardData.getData("text");
+    const { cells, found, placed } = parseToteList(text);
+    if (!found) return; // normal paste (e.g. a DX number)
+    e.preventDefault();
+    onChange(idx, { cells });
+    const skipped = found - placed;
+    setMsg(
+      `Dolly ${idx + 1}: ${placed} totes placed` +
+        (skipped > 0 ? `, ${skipped} skipped (unknown position)` : "")
+    );
+  };
+
+  const setCell = (idx, key, value) =>
+    onChange(idx, { cells: { ...dollies[idx].cells, [key]: value } });
+
+  const dollyHead = (idx) => (
+    <th colSpan={2}>
+      <input
+        className="dolly-number"
+        placeholder={`Dolly ${idx + 1} - DX number`}
+        value={dollies[idx].number}
+        onChange={(e) => onChange(idx, { number: e.target.value })}
+        onPaste={(e) => handlePaste(idx, e)}
+      />
+      <div className="dolly-head-meta">
+        <span>
+          {countTotes([dollies[idx]])} / {DOLLY_CAPACITY} totes
+        </span>
+        <button
+          className="dolly-clear-btn"
+          onClick={() => {
+            onChange(idx, { number: "", cells: {} });
+            setMsg("");
+          }}
+        >
+          Clear dolly
+        </button>
+      </div>
+    </th>
+  );
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div
+        className="modal modal-wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dolly-dialog-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h4 id="dolly-dialog-title" className="modal-title">
+          Dollies - {title}
+        </h4>
+        <p className="modal-hint">
+          Type the DX number, then paste the tote list into that DX box. Click
+          Save on the main screen to share with other computers.
+        </p>
+        <p className="dolly-msg">{msg}</p>
+
+        <table className="dolly-table">
+          <thead>
+            <tr>
+              <th colSpan={2} rowSpan={2} className="dolly-corner" />
+              {dollyHead(0)}
+              {dollyHead(1)}
+            </tr>
+            <tr>
+              {["A", "B", "C", "D"].map((l) => (
+                <th key={l} className="dolly-colhead">
+                  {l}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {DOLLY_ROWS.flatMap((row) =>
+              DOLLY_LEVELS.map((level) => (
+                <tr
+                  key={`${row}${level}`}
+                  className={level === "A" ? "dolly-row-a" : ""}
+                >
+                  {level === "B" && (
+                    <td rowSpan={2} className="dolly-rownum">
+                      {row}
+                    </td>
+                  )}
+                  <td className="dolly-level">{level}</td>
+                  {[0, 1, 2, 3].map((col) => {
+                    const d = Math.floor(col / 2);
+                    const key = `${col % 2}-${row}-${level}`;
+                    return (
+                      <td key={col}>
+                        <input
+                          className="dolly-cell"
+                          value={dollies[d].cells[key] || ""}
+                          onChange={(e) => setCell(d, key, e.target.value)}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+
+        <div className="modal-actions" style={{ marginTop: 14 }}>
+          <button className="btn btn-secondary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 const App = () => {
   const [consignments, setConsignments] = useState([]);
   const [suggestions, setSuggestions] = useState([]);
   const [routes, setRoutes] = useState([]);
+  const [dollyData, setDollyData] = useState({});
+  const [dollyTarget, setDollyTarget] = useState(null);
   const [draggedSection, setDraggedSection] = useState(null);
   const [routesNeeded, setRoutesNeeded] = useState(0);
   const [saveStatus, setSaveStatus] = useState("");
@@ -240,6 +411,7 @@ const App = () => {
         setSuggestions(d.suggestions || []);
         setRoutes(d.routes || []);
         setRoutesNeeded(d.routesNeeded || 0);
+        setDollyData(d.dollyData || {});
         setDraggedSection(null);
         if (!snap.exists() && fileInputRef.current) {
           fileInputRef.current.value = "";
@@ -267,11 +439,30 @@ const App = () => {
     return set;
   }, [routes]);
 
+  const getToteCount = (id, type) =>
+    countTotes(dollyData[sectionKey(id, type)]);
+
+  const openDollies = (id, type) => setDollyTarget({ id, type });
+
+  const updateDolly = (idx, patch) => {
+    if (!dollyTarget) return;
+    const key = sectionKey(dollyTarget.id, dollyTarget.type);
+    setDollyData((prev) => {
+      const current = prev[key] || emptyDollies();
+      return {
+        ...prev,
+        [key]: current.map((d, i) => (i === idx ? { ...d, ...patch } : d)),
+      };
+    });
+  };
+
   const clearEverything = async () => {
     setShowClearDialog(false);
     setConsignments([]);
     setSuggestions([]);
     setRoutes([]);
+    setDollyData({});
+    setDollyTarget(null);
     setDraggedSection(null);
     setRoutesNeeded(0);
     setSaveStatus("");
@@ -293,7 +484,13 @@ const App = () => {
     setSaveStatus("Saving…");
     try {
       const state = JSON.parse(
-        JSON.stringify({ consignments, suggestions, routes, routesNeeded })
+        JSON.stringify({
+          consignments,
+          suggestions,
+          routes,
+          routesNeeded,
+          dollyData,
+        })
       );
       await setDoc(STATE_DOC, { ...state, savedAt: serverTimestamp() });
       setSaveStatus("Saved ✓");
@@ -304,6 +501,8 @@ const App = () => {
 
   const handleClearRoutes = () => {
     setRoutes(makeRoutes(routesNeeded));
+    setDollyData({});
+    setDollyTarget(null);
     setDraggedSection(null);
     setSaveStatus("Cleared (not saved)");
   };
@@ -374,6 +573,8 @@ const App = () => {
         );
         setRoutes(makeRoutes(needed));
         setRoutesNeeded(needed);
+        setDollyData({});
+        setDollyTarget(null);
         setDraggedSection(null);
         setSaveStatus("Not saved yet");
       },
@@ -523,6 +724,16 @@ const App = () => {
                                           <SectionTag
                                             item={sr.from}
                                             title="Remove from"
+                                            count={getToteCount(
+                                              sr.from.consignmentId,
+                                              sr.from.type
+                                            )}
+                                            onOpen={() =>
+                                              openDollies(
+                                                sr.from.consignmentId,
+                                                sr.from.type
+                                              )
+                                            }
                                             onRemove={() =>
                                               handleRemoveFromSubRoute(
                                                 route.id,
@@ -565,6 +776,16 @@ const App = () => {
                                               <SectionTag
                                                 item={t}
                                                 title="Remove to"
+                                                count={getToteCount(
+                                                  t.consignmentId,
+                                                  t.type
+                                                )}
+                                                onOpen={() =>
+                                                  openDollies(
+                                                    t.consignmentId,
+                                                    t.type
+                                                  )
+                                                }
                                                 onRemove={() =>
                                                   handleRemoveFromSubRoute(
                                                     route.id,
@@ -635,6 +856,19 @@ const App = () => {
           </div>
         )}
       </div>
+
+      {dollyTarget && (
+        <DollyDialog
+          key={sectionKey(dollyTarget.id, dollyTarget.type)}
+          title={`${dollyTarget.id} (${dollyTarget.type})`}
+          dollies={
+            dollyData[sectionKey(dollyTarget.id, dollyTarget.type)] ||
+            emptyDollies()
+          }
+          onChange={updateDolly}
+          onClose={() => setDollyTarget(null)}
+        />
+      )}
 
       {showClearDialog && (
         <div
