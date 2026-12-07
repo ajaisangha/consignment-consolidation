@@ -825,3 +825,24 @@ tr:hover td {
 .dolly-cell:focus {
   background: #eef2ff;
 }
+
+.dolly-paste {
+  width: 92%;
+  box-sizing: border-box;
+  height: 28px;
+  margin-top: 4px;
+  padding: 5px 8px;
+  border: 1px dashed #94a3b8;
+  border-radius: 8px;
+  font-size: 0.75rem;
+  font-family: inherit;
+  resize: none;
+  overflow: hidden;
+  background: #f8fafc;
+}
+
+.dolly-paste:focus {
+  outline: 2px solid #6366f1;
+  border-color: transparent;
+  background: #ffffff;
+}

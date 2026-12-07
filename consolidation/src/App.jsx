@@ -63,15 +63,16 @@ const countTotes = (dollies) =>
     0
   );
 
-// Tote position code (e.g. "5B", "10F") -> grid cell.
-// Numbers 1-5 = first column, 6-10 = second column (rows 1-5).
-// Letter B = "B" line, F = "A" line. Change here if the mapping differs.
+// Pasted position -> grid cell (same rule for both dollies; dolly 1 shows
+// columns A/B, dolly 2 shows columns C/D).
+//   1->col1 row1, 2->col2 row1, 3->col1 row2, 4->col2 row2, ... 10->col2 row5
+//   F -> "A" line of the row, B -> "B" line of the row
 const positionToCell = (num, letter) => {
   if (num < 1 || num > 10) return null;
-  const side = num <= 5 ? 0 : 1;
-  const row = ((num - 1) % 5) + 1;
+  const side = (num - 1) % 2;
+  const row = Math.ceil(num / 2);
   const l = letter.toUpperCase();
-  const level = l === "B" ? "B" : l === "F" ? "A" : null;
+  const level = l === "F" ? "A" : l === "B" ? "B" : null;
   if (!level) return null;
   return `${side}-${row}-${level}`;
 };
@@ -271,11 +272,14 @@ const ToteCell = React.memo(
 const DollyDialog = ({ title, dollies, onChange, onClose }) => {
   const [msg, setMsg] = useState("");
 
-  const handlePaste = (idx, e) => {
+  const handlePasteList = (idx, e) => {
+    e.preventDefault(); // keep the paste box empty
     const text = e.clipboardData.getData("text");
     const { cells, found, placed } = parseToteList(text);
-    if (!found) return; // normal paste (e.g. a DX number)
-    e.preventDefault();
+    if (!found) {
+      setMsg(`Dolly ${idx + 1}: no totes found in pasted text`);
+      return;
+    }
     onChange(idx, { cells });
     const skipped = found - placed;
     setMsg(
@@ -294,7 +298,13 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
         placeholder={`Dolly ${idx + 1} - DX number`}
         value={dollies[idx].number}
         onChange={(e) => onChange(idx, { number: e.target.value })}
-        onPaste={(e) => handlePaste(idx, e)}
+      />
+      <textarea
+        className="dolly-paste"
+        placeholder="Paste DT list here"
+        value=""
+        onChange={() => {}}
+        onPaste={(e) => handlePasteList(idx, e)}
       />
       <div className="dolly-head-meta">
         <span>
@@ -326,8 +336,8 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
           Dollies - {title}
         </h4>
         <p className="modal-hint">
-          Type the DX number, then paste the tote list into that DX box. Click
-          Save on the main screen to share with other computers.
+          Type the DX number, then click the paste box and paste the DT list.
+          Click Save on the main screen to share with other computers.
         </p>
         <p className="dolly-msg">{msg}</p>
 
