@@ -52,6 +52,13 @@ const DOLLY_ROWS = [1, 2, 3, 4, 5];
 const DOLLY_LEVELS = ["B", "A"];
 const DOLLY_CAPACITY = 20;
 
+// Ambient = orange, chill = blue (dialog and top band of the copied image)
+const SECTION_COLORS = {
+  ambient: "#FED7AA",
+  chill: "#BAE6FD",
+};
+const getSectionBg = (type) => SECTION_COLORS[type] || "#FFFFFF";
+
 const emptyDollies = () => [
   { number: "", cells: {} },
   { number: "", cells: {} },
@@ -91,22 +98,27 @@ const parseToteList = (text) => {
   return { cells, found, placed: Object.keys(cells).length };
 };
 
-// Draws the dolly grid (title, DX numbers, totes only) onto a canvas.
-// Paste boxes, tote counters and "Clear dolly" links are not drawn.
-const renderDolliesCanvas = (title, dollies) => {
-  const S = 2; // sharpness
-  const pad = 16;
-  const titleH = 40;
-  const rownumW = 50;
-  const levelW = 36;
-  const cellW = 150;
-  const headH1 = 44;
-  const headH2 = 36;
-  const rowH = 34;
+const safeName = (s) => s.replace(/[^a-z0-9]+/gi, "_");
+
+// Draws the dolly grid onto a canvas. Only the top band (behind the route id)
+// is colored; paste boxes, counters and "Clear dolly" links are not drawn.
+const renderDolliesCanvas = (title, dollies, bgColor) => {
+  const S = 3; // sharpness (stays readable when pasted and resized)
+  const edge = 1; // keeps the outer border lines from being clipped
+  const titleH = 56;
+  const bandPadTop = 10;
+  const bandH = bandPadTop + titleH;
+  const gap = 10;
+  const rownumW = 56;
+  const levelW = 40;
+  const cellW = 190;
+  const headH1 = 52;
+  const headH2 = 40;
+  const rowH = 46;
   const cornerW = rownumW + levelW;
 
-  const W = pad * 2 + cornerW + cellW * 4;
-  const H = pad * 2 + titleH + headH1 + headH2 + rowH * 10;
+  const W = edge * 2 + cornerW + cellW * 4;
+  const H = bandH + gap + headH1 + headH2 + rowH * 10 + edge;
 
   const canvas = document.createElement("canvas");
   canvas.width = W * S;
@@ -116,6 +128,9 @@ const renderDolliesCanvas = (title, dollies) => {
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = bgColor;
+  ctx.fillRect(0, 0, W, bandH);
 
   const box = (x, y, w, h, fill) => {
     ctx.fillStyle = fill;
@@ -134,52 +149,263 @@ const renderDolliesCanvas = (title, dollies) => {
     ctx.fillText(str, x + w / 2, y + h / 2, w - 8);
   };
 
-  ctx.fillStyle = "#0f172a";
-  ctx.font = "bold 18px Arial, sans-serif";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText(title, pad, pad + titleH / 2);
+  // Centered consignment / route id
+  text(title, edge, bandPadTop / 2, W - edge * 2, titleH, "bold 26px Arial, sans-serif");
 
-  const x0 = pad;
-  const y0 = pad + titleH;
+  const x0 = edge;
+  const y0 = bandH + gap;
 
   box(x0, y0, cornerW, headH1 + headH2, "#ffffff");
 
   [0, 1].forEach((d) => {
     const x = x0 + cornerW + d * 2 * cellW;
     box(x, y0, 2 * cellW, headH1, "#ffffff");
-    text(dollies[d].number, x, y0, 2 * cellW, headH1, "bold 18px Arial, sans-serif");
+    text(dollies[d].number, x, y0, 2 * cellW, headH1, "bold 24px Arial, sans-serif");
   });
 
   ["A", "B", "C", "D"].forEach((l, i) => {
     const x = x0 + cornerW + i * cellW;
     box(x, y0 + headH1, cellW, headH2, "#ffffff");
-    text(l, x, y0 + headH1, cellW, headH2, "bold 18px Arial, sans-serif");
+    text(l, x, y0 + headH1, cellW, headH2, "bold 22px Arial, sans-serif");
   });
 
   const yRows = y0 + headH1 + headH2;
   DOLLY_ROWS.forEach((row, r) => {
     box(x0, yRows + r * 2 * rowH, rownumW, 2 * rowH, "#ffffff");
-    text(String(row), x0, yRows + r * 2 * rowH, rownumW, 2 * rowH, "bold 22px Arial, sans-serif");
+    text(String(row), x0, yRows + r * 2 * rowH, rownumW, 2 * rowH, "bold 28px Arial, sans-serif");
 
     DOLLY_LEVELS.forEach((level, li) => {
       const y = yRows + (r * 2 + li) * rowH;
       const fill = level === "A" ? "#d9d9d9" : "#ffffff";
 
       box(x0 + rownumW, y, levelW, rowH, fill);
-      text(level, x0 + rownumW, y, levelW, rowH, "bold 12px Arial, sans-serif");
+      text(level, x0 + rownumW, y, levelW, rowH, "bold 14px Arial, sans-serif");
 
       [0, 1, 2, 3].forEach((col) => {
         const d = Math.floor(col / 2);
         const key = `${col % 2}-${row}-${level}`;
         const x = x0 + cornerW + col * cellW;
         box(x, y, cellW, rowH, fill);
-        text(dollies[d].cells[key] || "", x, y, cellW, rowH, "13px Arial, sans-serif");
+        text(dollies[d].cells[key] || "", x, y, cellW, rowH, "bold 21px Arial, sans-serif");
       });
     });
   });
 
   return canvas;
+};
+/* ---------- Excel export (layout built in code, matches Consolidation.xlsx) ---------- */
+
+const XL_TITLE_LEFT =
+  "Dolly original (Cancellé) / Chariot vide à reconstruire (Spoke)";
+const XL_TITLE_RIGHT =
+  "Dolly livré (Bacs ajoutés) / Chariots à déconstruire (Arrivage du CFC)";
+
+// Row layout of the two blocks in the reference file
+const XL_BLOCKS = {
+  chill: {
+    top: 3,
+    routeRow: 5,
+    chariotRow: 6,
+    typeRow: 6,
+    dxRow: 7,
+    blankRows: [7, 9],
+    letterRow: 8,
+    dataStart: 10,
+    typeText: "Chariot Réfrigéré",
+    typeFill: "FFB4C6E7",
+  },
+  ambient: {
+    top: 22,
+    routeRow: 24,
+    chariotRow: 25,
+    typeRow: 26,
+    dxRow: 25,
+    blankRows: [26, 28],
+    letterRow: 27,
+    dataStart: 29,
+    typeText: "Chariot Ambiant",
+    typeFill: "FFFFC000",
+  },
+};
+
+const XL_ROW_HEIGHTS = (() => {
+  const h = {
+    1: 15, 2: 15, 3: 15, 4: 15, 5: 33.75, 6: 33.75, 7: 33.75, 8: 15, 9: 15,
+    20: 12, 21: 12, 22: 15, 23: 15, 24: 33.75, 25: 36, 26: 31.5,
+  };
+  for (let r = 10; r <= 19; r += 1) h[r] = 24;
+  for (let r = 27; r <= 35; r += 1) h[r] = 23.25;
+  for (let r = 36; r <= 38; r += 1) h[r] = 24;
+  return h;
+})();
+
+// role "from" -> left half (Dolly original), "to" -> right half (Dolly livré)
+// chill -> Refrigerated block, ambient -> Ambient block
+const exportDolliesExcel = async (title, consId, dollies, type, role) => {
+  let ExcelJS;
+  try {
+    ExcelJS = (await import("exceljs")).default;
+  } catch {
+    throw new Error("exceljs is not installed (run: npm install exceljs)");
+  }
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(
+    consId.replace(/[\\/?*[\]:]/g, "-").slice(0, 31) || "Route",
+    {
+      views: [{ zoomScale: 55 }],
+      pageSetup: {
+        orientation: "landscape",
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 1,
+      },
+    }
+  );
+
+  for (let c = 1; c <= 22; c += 1) {
+    ws.getColumn(c).width = c === 11 || c === 22 ? 12.29 : 11.43;
+  }
+  Object.entries(XL_ROW_HEIGHTS).forEach(([r, h]) => {
+    ws.getRow(Number(r)).height = h;
+  });
+
+  const solid = (argb) => ({
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb },
+  });
+  const line = (style) => ({ style, color: { argb: "FF000000" } });
+  const borderOf = (style) => ({
+    top: line(style),
+    left: line(style),
+    bottom: line(style),
+    right: line(style),
+  });
+
+  // Styles every cell in the range, merges it, then writes the value
+  const box = (r1, c1, r2, c2, o = {}) => {
+    for (let r = r1; r <= r2; r += 1) {
+      for (let c = c1; c <= c2; c += 1) {
+        const cell = ws.getCell(r, c);
+        if (!o.noBorder) cell.border = borderOf(o.medium ? "medium" : "thin");
+        if (o.fill) cell.fill = solid(o.fill);
+        cell.font = { name: "Calibri", size: o.size || 11, bold: true };
+        cell.alignment = {
+          horizontal: "center",
+          vertical: "middle",
+          shrinkToFit: Boolean(o.shrink),
+        };
+      }
+    }
+    if (r1 !== r2 || c1 !== c2) ws.mergeCells(r1, c1, r2, c2);
+    if (o.value !== undefined && o.value !== null && o.value !== "") {
+      ws.getCell(r1, c1).value = o.value;
+    }
+  };
+
+  const GRAY = "FFD9D9D9";
+
+  const buildHalf = (c0, titleText, titleFill, active, blockKey) => {
+    const b = XL_BLOCKS[blockKey];
+    const on = (v) => (active ? v : undefined);
+
+    box(b.top, c0, b.top + 1, c0 + 9, {
+      value: titleText,
+      fill: titleFill,
+      size: 20,
+      noBorder: true,
+      shrink: true,
+    });
+
+    box(b.routeRow, c0, b.routeRow, c0 + 1, {
+      value: "# Route",
+      size: 18,
+      medium: true,
+    });
+    box(b.routeRow, c0 + 2, b.routeRow, c0 + 9, {
+      value: on(consId),
+      size: 26,
+      shrink: true,
+    });
+
+    box(b.chariotRow, c0, b.chariotRow, c0 + 1, {
+      value: "# Chariot",
+      size: 18,
+      medium: true,
+    });
+
+    [0, 1].forEach((d) => {
+      const cs = c0 + 2 + d * 4;
+      box(b.typeRow, cs, b.typeRow, cs + 3, {
+        value: b.typeText,
+        fill: b.typeFill,
+        size: 26,
+        shrink: true,
+      });
+      box(b.dxRow, cs, b.dxRow, cs + 3, {
+        value: on(dollies[d].number),
+        size: 26,
+        shrink: true,
+      });
+    });
+
+    box(b.blankRows[0], c0, b.blankRows[1], c0 + 1, { medium: true });
+
+    ["A", "B", "C", "D"].forEach((l, k) => {
+      box(b.letterRow, c0 + 2 + k * 2, b.letterRow + 1, c0 + 3 + k * 2, {
+        value: l,
+        size: 24,
+      });
+    });
+
+    DOLLY_ROWS.forEach((row, i) => {
+      const r = b.dataStart + i * 2;
+      box(r, c0, r + 1, c0, { value: row, size: 28, medium: true });
+      box(r, c0 + 1, r, c0 + 1, { value: "B", size: 12 });
+      box(r + 1, c0 + 1, r + 1, c0 + 1, { value: "A", size: 12, fill: GRAY });
+
+      [0, 1, 2, 3].forEach((col) => {
+        const d = Math.floor(col / 2);
+        const cs = c0 + 2 + col * 2;
+        const keyB = `${col % 2}-${row}-B`;
+        const keyA = `${col % 2}-${row}-A`;
+        box(r, cs, r, cs + 1, {
+          value: on(dollies[d].cells[keyB]),
+          size: 18,
+          shrink: true,
+        });
+        box(r + 1, cs, r + 1, cs + 1, {
+          value: on(dollies[d].cells[keyA]),
+          size: 18,
+          fill: GRAY,
+          shrink: true,
+        });
+      });
+    });
+  };
+
+  const activeBlock = type === "chill" ? "chill" : "ambient";
+  const activeLeft = role === "from";
+
+  ["chill", "ambient"].forEach((blockKey) => {
+    const isActiveBlock = blockKey === activeBlock;
+    buildHalf(1, XL_TITLE_LEFT, "FF92D050", isActiveBlock && activeLeft, blockKey);
+    buildHalf(12, XL_TITLE_RIGHT, "FFFFFF00", isActiveBlock && !activeLeft, blockKey);
+  });
+
+  const out = await wb.xlsx.writeBuffer();
+  const blob = new Blob([out], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `dollies_${safeName(title)}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 };
 
 const removeSectionFromRoutes = (routes, consId, type) =>
@@ -360,8 +586,17 @@ const ToteCell = React.memo(
   )
 );
 
-const DollyDialog = ({ title, dollies, onChange, onClose }) => {
+const DollyDialog = ({
+  title,
+  consId,
+  type,
+  role,
+  dollies,
+  onChange,
+  onClose,
+}) => {
   const [msg, setMsg] = useState("");
+  const bg = getSectionBg(type);
 
   const handlePasteList = (idx, e) => {
     e.preventDefault(); // keep the paste box empty
@@ -384,7 +619,7 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
 
   const handleCopyImage = async () => {
     try {
-      const canvas = renderDolliesCanvas(title, dollies);
+      const canvas = renderDolliesCanvas(title, dollies, bg);
       const blob = await new Promise((resolve) =>
         canvas.toBlob(resolve, "image/png")
       );
@@ -392,6 +627,16 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
       setMsg("Image copied to clipboard");
     } catch {
       setMsg("Copy failed - this browser blocked clipboard access");
+    }
+  };
+
+  const handleExportExcel = async () => {
+    try {
+      setMsg("Creating Excel file…");
+      await exportDolliesExcel(title, consId, dollies, type, role);
+      setMsg("Excel file exported");
+    } catch (err) {
+      setMsg(`Excel export failed: ${err.message}`);
     }
   };
 
@@ -431,19 +676,26 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
     <div className="modal-overlay" onClick={onClose}>
       <div
         className="modal modal-wide"
+        style={{ background: bg }}
         role="dialog"
         aria-modal="true"
         aria-labelledby="dolly-dialog-title"
         onClick={(e) => e.stopPropagation()}
       >
-        <h4 id="dolly-dialog-title" className="modal-title">
-          Dollies - {title}
+        <h4
+          id="dolly-dialog-title"
+          className="modal-title"
+          style={{ textAlign: "center", fontSize: "1.3rem" }}
+        >
+          {title}
         </h4>
-        <p className="modal-hint">
+        <p className="modal-hint" style={{ color: "#334155" }}>
           Type the DX number, then click the paste box and paste the DT list.
-          Click Save on the main screen to share with other users.
+          Click Save on the main screen to share with other computers.
         </p>
-        <p className="dolly-msg">{msg}</p>
+        <p className="dolly-msg" style={{ color: "#065f46" }}>
+          {msg}
+        </p>
 
         <table className="dolly-table">
           <thead>
@@ -495,6 +747,9 @@ const DollyDialog = ({ title, dollies, onChange, onClose }) => {
         <div className="modal-actions" style={{ marginTop: 14 }}>
           <button className="btn btn-primary" onClick={handleCopyImage}>
             Copy image
+          </button>
+          <button className="btn btn-secondary" onClick={handleExportExcel}>
+            Export Excel
           </button>
           <button className="btn btn-secondary" onClick={onClose}>
             Done
@@ -559,7 +814,7 @@ const App = () => {
   const getToteCount = (id, type) =>
     countTotes(dollyData[sectionKey(id, type)]);
 
-  const openDollies = (id, type) => setDollyTarget({ id, type });
+  const openDollies = (id, type, role) => setDollyTarget({ id, type, role });
 
   const updateDolly = (idx, patch) => {
     if (!dollyTarget) return;
@@ -848,7 +1103,8 @@ const App = () => {
                                             onOpen={() =>
                                               openDollies(
                                                 sr.from.consignmentId,
-                                                sr.from.type
+                                                sr.from.type,
+                                                "from"
                                               )
                                             }
                                             onRemove={() =>
@@ -900,7 +1156,8 @@ const App = () => {
                                                 onOpen={() =>
                                                   openDollies(
                                                     t.consignmentId,
-                                                    t.type
+                                                    t.type,
+                                                    "to"
                                                   )
                                                 }
                                                 onRemove={() =>
@@ -978,6 +1235,9 @@ const App = () => {
         <DollyDialog
           key={sectionKey(dollyTarget.id, dollyTarget.type)}
           title={`${dollyTarget.id} (${dollyTarget.type})`}
+          consId={dollyTarget.id}
+          type={dollyTarget.type}
+          role={dollyTarget.role}
           dollies={
             dollyData[sectionKey(dollyTarget.id, dollyTarget.type)] ||
             emptyDollies()
@@ -1003,7 +1263,8 @@ const App = () => {
               Clear everything?
             </h4>
             <p className="modal-text">
-              This clears the consignments and work area, for all users. This can't be undone.
+              This clears the consignments and work area, including the saved
+              copy on all computers. This can't be undone.
             </p>
             <div className="modal-actions">
               <button
