@@ -244,70 +244,33 @@ const XL_TITLE_LEFT =
   "Dolly original (Cancellé) / Chariot vide à reconstruire (Spoke)";
 const XL_TITLE_RIGHT =
   "Dolly livré (Bacs ajoutés) / Chariots à déconstruire (Arrivage du CFC)";
-
-// Row layout of the two blocks in the reference file
-const XL_BLOCKS = {
-  chill: {
-    top: 3,
-    routeRow: 5,
-    chariotRow: 6,
-    typeRow: 6,
-    dxRow: 7,
-    blankRows: [7, 9],
-    letterRow: 8,
-    dataStart: 10,
-    typeText: "Chariot Réfrigéré",
-    typeFill: "FFB4C6E7",
-  },
-  ambient: {
-    top: 22,
-    routeRow: 24,
-    chariotRow: 25,
-    typeRow: 26,
-    dxRow: 25,
-    blankRows: [26, 28],
-    letterRow: 27,
-    dataStart: 29,
-    typeText: "Chariot Ambiant",
-    typeFill: "FFFFC000",
-  },
+const XL_GRAY = "FFD9D9D9";
+const XL_TYPE = {
+  chill: { text: "Chariot Réfrigéré", fill: "FFB4C6E7" },
+  ambient: { text: "Chariot Ambiant", fill: "FFFFC000" },
 };
 
-const XL_ROW_HEIGHTS = (() => {
-  const h = {
-    1: 15, 2: 15, 3: 15, 4: 15, 5: 33.75, 6: 33.75, 7: 33.75, 8: 15, 9: 15,
-    20: 12, 21: 12, 22: 15, 23: 15, 24: 33.75, 25: 36, 26: 31.5,
-  };
-  for (let r = 10; r <= 19; r += 1) h[r] = 24;
-  for (let r = 27; r <= 35; r += 1) h[r] = 23.25;
-  for (let r = 36; r <= 38; r += 1) h[r] = 24;
-  return h;
-})();
+const BLOCK_STEP = 19; // rows from one block's top to the next block's top
+const FIRST_BLOCK_TOP = 3;
 
-// role "from" -> left half (Dolly original), "to" -> right half (Dolly livré)
-// chill -> Refrigerated block, ambient -> Ambient block
-const exportDolliesExcel = async (title, consId, dollies, type, role) => {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(
-    consId.replace(/[\\/?*[\]:]/g, "-").slice(0, 31) || "Route",
-    {
-      views: [{ zoomScale: 55 }],
-      pageSetup: {
-        orientation: "landscape",
-        fitToPage: true,
-        fitToWidth: 1,
-        fitToHeight: 1,
-      },
-    }
-  );
-
+const newWorkbookSheet = (wb, name) => {
+  const ws = wb.addWorksheet(name, {
+    views: [{ zoomScale: 55 }],
+    pageSetup: {
+      orientation: "landscape",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+  });
   for (let c = 1; c <= 22; c += 1) {
     ws.getColumn(c).width = c === 11 || c === 22 ? 12.29 : 11.43;
   }
-  Object.entries(XL_ROW_HEIGHTS).forEach(([r, h]) => {
-    ws.getRow(Number(r)).height = h;
-  });
+  return ws;
+};
 
+// Styles every cell in the range, merges it, then writes the value
+const createBox = (ws) => {
   const solid = (argb) => ({
     type: "pattern",
     pattern: "solid",
@@ -321,8 +284,7 @@ const exportDolliesExcel = async (title, consId, dollies, type, role) => {
     right: line(style),
   });
 
-  // Styles every cell in the range, merges it, then writes the value
-  const box = (r1, c1, r2, c2, o = {}) => {
+  return (r1, c1, r2, c2, o = {}) => {
     for (let r = r1; r <= r2; r += 1) {
       for (let c = c1; c <= c2; c += 1) {
         const cell = ws.getCell(r, c);
@@ -341,97 +303,110 @@ const exportDolliesExcel = async (title, consId, dollies, type, role) => {
       ws.getCell(r1, c1).value = o.value;
     }
   };
+};
 
-  const GRAY = "FFD9D9D9";
+// sec = { consId, type, dollies } or null (blank half)
+const drawHalf = (ws, box, t, c0, titleText, titleFill, sec, defaultType) => {
+  const dollies = sec ? sec.dollies : emptyDollies();
+  const typeInfo = XL_TYPE[sec ? sec.type : defaultType] || XL_TYPE.ambient;
+  const on = (v) => (sec ? v : undefined);
 
-  const buildHalf = (c0, titleText, titleFill, active, blockKey) => {
-    const b = XL_BLOCKS[blockKey];
-    const on = (v) => (active ? v : undefined);
+  const routeRow = t + 2;
+  const labelRow = t + 3;
+  const dxRow = t + 4;
+  const letterRow = t + 5;
+  const dataStart = t + 7;
 
-    box(b.top, c0, b.top + 1, c0 + 9, {
-      value: titleText,
-      fill: titleFill,
-      size: 20,
-      noBorder: true,
-      shrink: true,
-    });
+  box(t, c0, t + 1, c0 + 9, {
+    value: titleText,
+    fill: titleFill,
+    size: 20,
+    noBorder: true,
+    shrink: true,
+  });
 
-    box(b.routeRow, c0, b.routeRow, c0 + 1, {
-      value: "# Route",
-      size: 18,
-      medium: true,
-    });
-    box(b.routeRow, c0 + 2, b.routeRow, c0 + 9, {
-      value: on(consId),
+  box(routeRow, c0, routeRow, c0 + 1, {
+    value: "# Route",
+    size: 18,
+    medium: true,
+  });
+  box(routeRow, c0 + 2, routeRow, c0 + 9, {
+    value: on(sec && sec.consId),
+    size: 26,
+    shrink: true,
+  });
+
+  box(labelRow, c0, labelRow, c0 + 1, {
+    value: "# Chariot",
+    size: 18,
+    medium: true,
+  });
+
+  [0, 1].forEach((d) => {
+    const cs = c0 + 2 + d * 4;
+    box(labelRow, cs, labelRow, cs + 3, {
+      value: typeInfo.text,
+      fill: typeInfo.fill,
       size: 26,
       shrink: true,
     });
-
-    box(b.chariotRow, c0, b.chariotRow, c0 + 1, {
-      value: "# Chariot",
-      size: 18,
-      medium: true,
+    box(dxRow, cs, dxRow, cs + 3, {
+      value: on(dollies[d].number),
+      size: 26,
+      shrink: true,
     });
-
-    [0, 1].forEach((d) => {
-      const cs = c0 + 2 + d * 4;
-      box(b.typeRow, cs, b.typeRow, cs + 3, {
-        value: b.typeText,
-        fill: b.typeFill,
-        size: 26,
-        shrink: true,
-      });
-      box(b.dxRow, cs, b.dxRow, cs + 3, {
-        value: on(dollies[d].number),
-        size: 26,
-        shrink: true,
-      });
-    });
-
-    box(b.blankRows[0], c0, b.blankRows[1], c0 + 1, { medium: true });
-
-    ["A", "B", "C", "D"].forEach((l, k) => {
-      box(b.letterRow, c0 + 2 + k * 2, b.letterRow + 1, c0 + 3 + k * 2, {
-        value: l,
-        size: 24,
-      });
-    });
-
-    DOLLY_ROWS.forEach((row, i) => {
-      const r = b.dataStart + i * 2;
-      box(r, c0, r + 1, c0, { value: row, size: 28, medium: true });
-      box(r, c0 + 1, r, c0 + 1, { value: "B", size: 12 });
-      box(r + 1, c0 + 1, r + 1, c0 + 1, { value: "A", size: 12, fill: GRAY });
-
-      [0, 1, 2, 3].forEach((col) => {
-        const d = Math.floor(col / 2);
-        const cs = c0 + 2 + col * 2;
-        const keyB = `${col % 2}-${row}-B`;
-        const keyA = `${col % 2}-${row}-A`;
-        box(r, cs, r, cs + 1, {
-          value: on(dollies[d].cells[keyB]),
-          size: 18,
-          shrink: true,
-        });
-        box(r + 1, cs, r + 1, cs + 1, {
-          value: on(dollies[d].cells[keyA]),
-          size: 18,
-          fill: GRAY,
-          shrink: true,
-        });
-      });
-    });
-  };
-
-  const activeBlock = type === "chill" ? "chill" : "ambient";
-  const activeLeft = role === "from";
-
-  ["chill", "ambient"].forEach((blockKey) => {
-    const isActiveBlock = blockKey === activeBlock;
-    buildHalf(1, XL_TITLE_LEFT, "FF92D050", isActiveBlock && activeLeft, blockKey);
-    buildHalf(12, XL_TITLE_RIGHT, "FFFFFF00", isActiveBlock && !activeLeft, blockKey);
   });
 
+  box(dxRow, c0, dxRow + 2, c0 + 1, { medium: true });
+
+  ["A", "B", "C", "D"].forEach((l, k) => {
+    box(letterRow, c0 + 2 + k * 2, letterRow + 1, c0 + 3 + k * 2, {
+      value: l,
+      size: 24,
+    });
+  });
+
+  DOLLY_ROWS.forEach((row, i) => {
+    const r = dataStart + i * 2;
+    box(r, c0, r + 1, c0, { value: row, size: 28, medium: true });
+    box(r, c0 + 1, r, c0 + 1, { value: "B", size: 12 });
+    box(r + 1, c0 + 1, r + 1, c0 + 1, { value: "A", size: 12, fill: XL_GRAY });
+
+    [0, 1, 2, 3].forEach((col) => {
+      const d = Math.floor(col / 2);
+      const cs = c0 + 2 + col * 2;
+      const keyB = `${col % 2}-${row}-B`;
+      const keyA = `${col % 2}-${row}-A`;
+      box(r, cs, r, cs + 1, {
+        value: on(dollies[d].cells[keyB]),
+        size: 18,
+        shrink: true,
+      });
+      box(r + 1, cs, r + 1, cs + 1, {
+        value: on(dollies[d].cells[keyA]),
+        size: 18,
+        fill: XL_GRAY,
+        shrink: true,
+      });
+    });
+  });
+};
+
+// One block = left (From) + right (To) side by side, 17 rows tall
+const drawBlock = (ws, box, t, leftSec, rightSec, defaultType) => {
+  drawHalf(ws, box, t, 1, XL_TITLE_LEFT, "FF92D050", leftSec, defaultType);
+  drawHalf(ws, box, t, 12, XL_TITLE_RIGHT, "FFFFFF00", rightSec, defaultType);
+
+  const heights = [15, 15, 33.75, 33.75, 33.75, 15, 15];
+  heights.forEach((h, i) => {
+    ws.getRow(t + i).height = h;
+  });
+  for (let i = 7; i <= 16; i += 1) ws.getRow(t + i).height = 24;
+  ws.getRow(t + 17).height = 12;
+  ws.getRow(t + 18).height = 12;
+};
+
+const downloadWorkbook = async (wb, filename) => {
   const out = await wb.xlsx.writeBuffer();
   const blob = new Blob([out], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -439,11 +414,91 @@ const exportDolliesExcel = async (title, consId, dollies, type, role) => {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `dollies_${safeName(title)}.xlsx`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+};
+
+// Export for one section (dialog button).
+// role "from" -> left half, "to" -> right half. chill -> top block, ambient -> bottom block.
+const exportDolliesExcel = async (title, consId, dollies, type, role) => {
+  const wb = new ExcelJS.Workbook();
+  const ws = newWorkbookSheet(
+    wb,
+    consId.replace(/[\\/?*[\]:]/g, "-").slice(0, 31) || "Route"
+  );
+  const box = createBox(ws);
+  const sec = { consId, type, dollies };
+
+  [
+    ["chill", FIRST_BLOCK_TOP],
+    ["ambient", FIRST_BLOCK_TOP + BLOCK_STEP],
+  ].forEach(([blockType, t]) => {
+    const match = type === blockType;
+    drawBlock(
+      ws,
+      box,
+      t,
+      match && role === "from" ? sec : null,
+      match && role !== "from" ? sec : null,
+      blockType
+    );
+  });
+
+  await downloadWorkbook(wb, `dollies_${safeName(title)}.xlsx`);
+};
+
+// Export every route: one sheet per route, one block per From -> To pair
+const exportAllRoutes = async (routes, dollyData) => {
+  const wb = new ExcelJS.Workbook();
+
+  const toSec = (item) =>
+    item
+      ? {
+          consId: item.consignmentId,
+          type: item.type,
+          dollies:
+            dollyData[sectionKey(item.consignmentId, item.type)] ||
+            emptyDollies(),
+        }
+      : null;
+
+  routes.forEach((route) => {
+    const ws = newWorkbookSheet(wb, `Route ${route.id}`);
+    const box = createBox(ws);
+    let k = 0;
+    const blockCount = route.subRoutes.reduce(
+      (n, sr) => n + Math.max(1, sr.tos.length),
+      0
+    );
+
+    route.subRoutes.forEach((sr) => {
+      const fromSec = toSec(sr.from);
+      const tos = sr.tos.length ? sr.tos : [null];
+
+      tos.forEach((to) => {
+        const t = FIRST_BLOCK_TOP + BLOCK_STEP * k;
+        const toSection = toSec(to);
+        const defaultType = fromSec
+          ? fromSec.type
+          : toSection
+          ? toSection.type
+          : "chill";
+
+        drawBlock(ws, box, t, fromSec, toSection, defaultType);
+
+        if (k < blockCount - 1 && typeof ws.getRow(t + 18).addPageBreak === "function") {
+          ws.getRow(t + 18).addPageBreak();
+        }
+        k += 1;
+      });
+    });
+  });
+
+  const date = new Date().toISOString().slice(0, 10);
+  await downloadWorkbook(wb, `Consolidation_routes_${date}.xlsx`);
 };
 
 const removeSectionFromRoutes = (routes, consId, type) =>
@@ -855,7 +910,8 @@ const App = () => {
   }, []);
 
   useEffect(() => {
-    if (!saveStatus || saveStatus === "Saving…") return;
+    if (!saveStatus || saveStatus === "Saving…" || saveStatus === "Exporting…")
+      return;
     const t = setTimeout(() => setSaveStatus(""), 2500);
     return () => clearTimeout(t);
   }, [saveStatus]);
@@ -928,6 +984,18 @@ const App = () => {
       setSaveStatus("Saved ✓");
     } catch {
       setSaveStatus("Save failed");
+    }
+  };
+
+  const handleExportAll = async () => {
+    if (routes.length === 0) return;
+    setSaveStatus("Exporting…");
+    try {
+      await exportAllRoutes(routes, dollyData);
+      setSaveStatus("Exported ✓");
+    } catch (err) {
+      console.error(err);
+      setSaveStatus("Export failed");
     }
   };
 
@@ -1147,6 +1215,12 @@ const App = () => {
                             <span className="save-status">{saveStatus}</span>
                           )}
                           {saveButton}
+                          <button
+                            className="btn btn-small btn-secondary"
+                            onClick={handleExportAll}
+                          >
+                            Export all
+                          </button>
                           <button
                             className="btn btn-small btn-secondary"
                             onClick={handleClearRoutes}
