@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import ExcelJS from "exceljs";
 import React, {
   useState,
   useRef,
@@ -66,9 +67,52 @@ const emptyDollies = () => [
 
 const countTotes = (dollies) =>
   (dollies || []).reduce(
-    (n, d) => n + Object.values(d.cells || {}).filter(Boolean).length,
+    (n, d) => n + Object.values((d && d.cells) || {}).filter(Boolean).length,
     0
   );
+
+// Makes data loaded from the cloud safe to render (old / damaged records)
+const normalizeDollyData = (raw) => {
+  const result = {};
+  if (!raw || typeof raw !== "object") return result;
+  Object.entries(raw).forEach(([key, value]) => {
+    const arr = Array.isArray(value) ? value : [];
+    result[key] = [0, 1].map((i) => {
+      const d = arr[i] || {};
+      return {
+        number: typeof d.number === "string" ? d.number : "",
+        cells: d.cells && typeof d.cells === "object" ? d.cells : {},
+      };
+    });
+  });
+  return result;
+};
+
+const normalizeSavedState = (d) => {
+  const data = d || {};
+  const routesNeeded = Number(data.routesNeeded) || 0;
+  let routes = Array.isArray(data.routes)
+    ? data.routes.map((r, i) => ({
+        id: r && r.id != null ? r.id : i + 1,
+        subRoutes: (Array.isArray(r && r.subRoutes) ? r.subRoutes : []).map(
+          (sr, j) => ({
+            id: sr && sr.id != null ? sr.id : j + 1,
+            from: sr && sr.from ? sr.from : null,
+            tos: Array.isArray(sr && sr.tos) ? sr.tos : [],
+          })
+        ),
+      }))
+    : [];
+  if (routesNeeded > 0 && routes.length === 0) routes = makeRoutes(routesNeeded);
+
+  return {
+    consignments: Array.isArray(data.consignments) ? data.consignments : [],
+    suggestions: Array.isArray(data.suggestions) ? data.suggestions : [],
+    routes,
+    routesNeeded,
+    dollyData: normalizeDollyData(data.dollyData),
+  };
+};
 
 // Pasted position -> grid cell (same rule for both dollies; dolly 1 shows
 // columns A/B, dolly 2 shows columns C/D).
@@ -193,6 +237,7 @@ const renderDolliesCanvas = (title, dollies, bgColor) => {
 
   return canvas;
 };
+
 /* ---------- Excel export (layout built in code, matches Consolidation.xlsx) ---------- */
 
 const XL_TITLE_LEFT =
@@ -242,13 +287,6 @@ const XL_ROW_HEIGHTS = (() => {
 // role "from" -> left half (Dolly original), "to" -> right half (Dolly livré)
 // chill -> Refrigerated block, ambient -> Ambient block
 const exportDolliesExcel = async (title, consId, dollies, type, role) => {
-  let ExcelJS;
-  try {
-    ExcelJS = (await import("exceljs")).default;
-  } catch {
-    throw new Error("exceljs is not installed (run: npm install exceljs)");
-  }
-
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(
     consId.replace(/[\\/?*[\]:]/g, "-").slice(0, 31) || "Route",
@@ -770,28 +808,50 @@ const App = () => {
   const [routesNeeded, setRoutesNeeded] = useState(0);
   const [saveStatus, setSaveStatus] = useState("");
   const [showClearDialog, setShowClearDialog] = useState(false);
+  const [syncState, setSyncState] = useState("loading"); // loading | slow | ready | error
+  const [syncError, setSyncError] = useState("");
   const fileInputRef = useRef(null);
 
   // Live sync: load saved state on start and whenever another computer saves
   useEffect(() => {
+    const slowTimer = setTimeout(() => {
+      setSyncState((s) => (s === "loading" ? "slow" : s));
+    }, 8000);
+
     const unsub = onSnapshot(
       STATE_DOC,
       (snap) => {
         if (snap.metadata.hasPendingWrites) return; // ignore our own writes
-        const d = snap.exists() ? snap.data() : {};
-        setConsignments(d.consignments || []);
-        setSuggestions(d.suggestions || []);
-        setRoutes(d.routes || []);
-        setRoutesNeeded(d.routesNeeded || 0);
-        setDollyData(d.dollyData || {});
-        setDraggedSection(null);
-        if (!snap.exists() && fileInputRef.current) {
-          fileInputRef.current.value = "";
+        try {
+          const s = normalizeSavedState(snap.exists() ? snap.data() : {});
+          setConsignments(s.consignments);
+          setSuggestions(s.suggestions);
+          setRoutes(s.routes);
+          setRoutesNeeded(s.routesNeeded);
+          setDollyData(s.dollyData);
+          setDraggedSection(null);
+          if (!snap.exists() && fileInputRef.current) {
+            fileInputRef.current.value = "";
+          }
+          setSyncState("ready");
+          setSyncError("");
+        } catch (err) {
+          setSyncState("error");
+          setSyncError(err.message || "could not read saved data");
         }
       },
-      () => setSaveStatus("Sync error")
+      (err) => {
+        console.error(err);
+        setSyncState("error");
+        setSyncError(err.code || err.message || "unknown error");
+        setSaveStatus("Sync error");
+      }
     );
-    return unsub;
+
+    return () => {
+      clearTimeout(slowTimer);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -959,6 +1019,16 @@ const App = () => {
     </button>
   );
 
+  const statusLine = (() => {
+    if (consignments.length > 0) return null;
+    if (syncState === "loading") return "Loading saved data…";
+    if (syncState === "slow")
+      return "Still connecting to saved data… check your internet connection.";
+    if (syncState === "error")
+      return `Can't reach saved data (${syncError}). You can still upload a file, but Save won't work until this is fixed.`;
+    return "No saved data yet. Upload a CSV file to begin.";
+  })();
+
   return (
     <div className="app">
       <div className="app-inner">
@@ -980,6 +1050,19 @@ const App = () => {
             Clear
           </button>
         </div>
+
+        {statusLine && (
+          <p
+            className="app-subtitle"
+            style={{
+              textAlign: "center",
+              flexShrink: 0,
+              color: syncState === "error" ? "#b91c1c" : undefined,
+            }}
+          >
+            {statusLine}
+          </p>
+        )}
 
         {consignments.length > 0 && (
           <div className="layout-row">
@@ -1208,7 +1291,7 @@ const App = () => {
                               </div>
                             </td>
                             <td className="to-cell">
-                              {s.moves.map((m, mIdx) => (
+                              {(s.moves || []).map((m, mIdx) => (
                                 <div key={mIdx} className="move-item">
                                   <span className="arrow">↳</span>
                                   <span className="qty-badge">{m.qty}</span>
@@ -1285,4 +1368,57 @@ const App = () => {
   );
 };
 
-export default App;
+// Shows a recovery screen instead of a blank page if something crashes
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+
+    const resetSaved = async () => {
+      try {
+        await deleteDoc(STATE_DOC);
+      } catch {
+        /* ignore */
+      }
+      window.location.reload();
+    };
+
+    return (
+      <div className="app">
+        <div className="modal" style={{ maxWidth: 480 }}>
+          <h4 className="modal-title">Something went wrong</h4>
+          <p className="modal-text">
+            {String(this.state.error.message || this.state.error)}
+          </p>
+          <div className="modal-actions">
+            <button
+              className="btn btn-secondary"
+              onClick={() => window.location.reload()}
+            >
+              Reload
+            </button>
+            <button className="btn btn-danger" onClick={resetSaved}>
+              Reset saved data
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
+const Root = () => (
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>
+);
+
+export default Root;
