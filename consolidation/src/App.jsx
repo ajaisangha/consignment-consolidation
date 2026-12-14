@@ -21,6 +21,11 @@ const MAX_CAPACITY = 40;
 const MAX_CONSIGNMENTS = 9;
 const STATE_DOC = doc(db, "apps", "consolidation");
 
+const asArray = (v) => (Array.isArray(v) ? v : []);
+
+const isSection = (item, id, type) =>
+  Boolean(item) && item.consignmentId === id && item.type === type;
+
 const parseTotes = (value, { useDenominator = false } = {}) => {
   if (value == null) return 0;
   const str = String(value).trim();
@@ -52,6 +57,8 @@ const makeRoutes = (n) =>
 const DOLLY_ROWS = [1, 2, 3, 4, 5];
 const DOLLY_LEVELS = ["B", "A"];
 const DOLLY_CAPACITY = 20;
+const GRID_COLS = [0, 1, 2, 3];
+const COL_LETTERS = ["A", "B", "C", "D"];
 
 // Ambient = orange, chill = blue (dialog and top band of the copied image)
 const SECTION_COLORS = {
@@ -60,10 +67,19 @@ const SECTION_COLORS = {
 };
 const getSectionBg = (type) => SECTION_COLORS[type] || "#FFFFFF";
 
-const emptyDollies = () => [
+// Shared, never mutated
+const EMPTY_DOLLIES = [
   { number: "", cells: {} },
   { number: "", cells: {} },
 ];
+
+const EMPTY_STATE = {
+  consignments: [],
+  suggestions: [],
+  routes: [],
+  routesNeeded: 0,
+  dollyData: {},
+};
 
 const countTotes = (dollies) =>
   (dollies || []).reduce(
@@ -76,7 +92,7 @@ const normalizeDollyData = (raw) => {
   const result = {};
   if (!raw || typeof raw !== "object") return result;
   Object.entries(raw).forEach(([key, value]) => {
-    const arr = Array.isArray(value) ? value : [];
+    const arr = asArray(value);
     result[key] = [0, 1].map((i) => {
       const d = arr[i] || {};
       return {
@@ -91,23 +107,19 @@ const normalizeDollyData = (raw) => {
 const normalizeSavedState = (d) => {
   const data = d || {};
   const routesNeeded = Number(data.routesNeeded) || 0;
-  let routes = Array.isArray(data.routes)
-    ? data.routes.map((r, i) => ({
-        id: r && r.id != null ? r.id : i + 1,
-        subRoutes: (Array.isArray(r && r.subRoutes) ? r.subRoutes : []).map(
-          (sr, j) => ({
-            id: sr && sr.id != null ? sr.id : j + 1,
-            from: sr && sr.from ? sr.from : null,
-            tos: Array.isArray(sr && sr.tos) ? sr.tos : [],
-          })
-        ),
-      }))
-    : [];
+  let routes = asArray(data.routes).map((r, i) => ({
+    id: r && r.id != null ? r.id : i + 1,
+    subRoutes: asArray(r && r.subRoutes).map((sr, j) => ({
+      id: sr && sr.id != null ? sr.id : j + 1,
+      from: sr && sr.from ? sr.from : null,
+      tos: asArray(sr && sr.tos),
+    })),
+  }));
   if (routesNeeded > 0 && routes.length === 0) routes = makeRoutes(routesNeeded);
 
   return {
-    consignments: Array.isArray(data.consignments) ? data.consignments : [],
-    suggestions: Array.isArray(data.suggestions) ? data.suggestions : [],
+    consignments: asArray(data.consignments),
+    suggestions: asArray(data.suggestions),
     routes,
     routesNeeded,
     dollyData: normalizeDollyData(data.dollyData),
@@ -176,20 +188,21 @@ const renderDolliesCanvas = (title, dollies, bgColor) => {
   ctx.fillStyle = bgColor;
   ctx.fillRect(0, 0, W, bandH);
 
+  ctx.strokeStyle = "#1f2937";
+  ctx.lineWidth = 1.5;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
   const box = (x, y, w, h, fill) => {
     ctx.fillStyle = fill;
     ctx.fillRect(x, y, w, h);
-    ctx.strokeStyle = "#1f2937";
-    ctx.lineWidth = 1.5;
     ctx.strokeRect(x, y, w, h);
   };
 
-  const text = (str, x, y, w, h, font, color = "#0f172a") => {
+  const text = (str, x, y, w, h, font) => {
     if (!str) return;
-    ctx.fillStyle = color;
+    ctx.fillStyle = "#0f172a";
     ctx.font = font;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
     ctx.fillText(str, x + w / 2, y + h / 2, w - 8);
   };
 
@@ -207,7 +220,7 @@ const renderDolliesCanvas = (title, dollies, bgColor) => {
     text(dollies[d].number, x, y0, 2 * cellW, headH1, "bold 24px Arial, sans-serif");
   });
 
-  ["A", "B", "C", "D"].forEach((l, i) => {
+  COL_LETTERS.forEach((l, i) => {
     const x = x0 + cornerW + i * cellW;
     box(x, y0 + headH1, cellW, headH2, "#ffffff");
     text(l, x, y0 + headH1, cellW, headH2, "bold 22px Arial, sans-serif");
@@ -225,7 +238,7 @@ const renderDolliesCanvas = (title, dollies, bgColor) => {
       box(x0 + rownumW, y, levelW, rowH, fill);
       text(level, x0 + rownumW, y, levelW, rowH, "bold 14px Arial, sans-serif");
 
-      [0, 1, 2, 3].forEach((col) => {
+      GRID_COLS.forEach((col) => {
         const d = Math.floor(col / 2);
         const key = `${col % 2}-${row}-${level}`;
         const x = x0 + cornerW + col * cellW;
@@ -252,6 +265,12 @@ const XL_TYPE = {
 
 const BLOCK_STEP = 19; // rows from one block's top to the next block's top
 const FIRST_BLOCK_TOP = 3;
+// Row heights for one block (17 rows + 2 spacer rows)
+const BLOCK_ROW_HEIGHTS = [
+  15, 15, 33.75, 33.75, 33.75, 15, 15,
+  24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+  12, 12,
+];
 
 const newWorkbookSheet = (wb, name) => {
   const ws = wb.addWorksheet(name, {
@@ -269,45 +288,43 @@ const newWorkbookSheet = (wb, name) => {
   return ws;
 };
 
-// Styles every cell in the range, merges it, then writes the value
-const createBox = (ws) => {
-  const solid = (argb) => ({
-    type: "pattern",
-    pattern: "solid",
-    fgColor: { argb },
-  });
-  const line = (style) => ({ style, color: { argb: "FF000000" } });
-  const borderOf = (style) => ({
-    top: line(style),
-    left: line(style),
-    bottom: line(style),
-    right: line(style),
-  });
+const xlSolid = (argb) => ({
+  type: "pattern",
+  pattern: "solid",
+  fgColor: { argb },
+});
+const xlLine = (style) => ({ style, color: { argb: "FF000000" } });
+const xlBorder = (style) => ({
+  top: xlLine(style),
+  left: xlLine(style),
+  bottom: xlLine(style),
+  right: xlLine(style),
+});
 
-  return (r1, c1, r2, c2, o = {}) => {
-    for (let r = r1; r <= r2; r += 1) {
-      for (let c = c1; c <= c2; c += 1) {
-        const cell = ws.getCell(r, c);
-        if (!o.noBorder) cell.border = borderOf(o.medium ? "medium" : "thin");
-        if (o.fill) cell.fill = solid(o.fill);
-        cell.font = { name: "Calibri", size: o.size || 11, bold: true };
-        cell.alignment = {
-          horizontal: "center",
-          vertical: "middle",
-          shrinkToFit: Boolean(o.shrink),
-        };
-      }
+// Styles every cell in the range, merges it, then writes the value
+const createBox = (ws) => (r1, c1, r2, c2, o = {}) => {
+  for (let r = r1; r <= r2; r += 1) {
+    for (let c = c1; c <= c2; c += 1) {
+      const cell = ws.getCell(r, c);
+      if (!o.noBorder) cell.border = xlBorder(o.medium ? "medium" : "thin");
+      if (o.fill) cell.fill = xlSolid(o.fill);
+      cell.font = { name: "Calibri", size: o.size || 11, bold: true };
+      cell.alignment = {
+        horizontal: "center",
+        vertical: "middle",
+        shrinkToFit: Boolean(o.shrink),
+      };
     }
-    if (r1 !== r2 || c1 !== c2) ws.mergeCells(r1, c1, r2, c2);
-    if (o.value !== undefined && o.value !== null && o.value !== "") {
-      ws.getCell(r1, c1).value = o.value;
-    }
-  };
+  }
+  if (r1 !== r2 || c1 !== c2) ws.mergeCells(r1, c1, r2, c2);
+  if (o.value !== undefined && o.value !== null && o.value !== "") {
+    ws.getCell(r1, c1).value = o.value;
+  }
 };
 
 // sec = { consId, type, dollies } or null (blank half)
-const drawHalf = (ws, box, t, c0, titleText, titleFill, sec, defaultType) => {
-  const dollies = sec ? sec.dollies : emptyDollies();
+const drawHalf = (box, t, c0, titleText, titleFill, sec, defaultType) => {
+  const dollies = sec ? sec.dollies : EMPTY_DOLLIES;
   const typeInfo = XL_TYPE[sec ? sec.type : defaultType] || XL_TYPE.ambient;
   const on = (v) => (sec ? v : undefined);
 
@@ -359,7 +376,7 @@ const drawHalf = (ws, box, t, c0, titleText, titleFill, sec, defaultType) => {
 
   box(dxRow, c0, dxRow + 2, c0 + 1, { medium: true });
 
-  ["A", "B", "C", "D"].forEach((l, k) => {
+  COL_LETTERS.forEach((l, k) => {
     box(letterRow, c0 + 2 + k * 2, letterRow + 1, c0 + 3 + k * 2, {
       value: l,
       size: 24,
@@ -372,18 +389,16 @@ const drawHalf = (ws, box, t, c0, titleText, titleFill, sec, defaultType) => {
     box(r, c0 + 1, r, c0 + 1, { value: "B", size: 12 });
     box(r + 1, c0 + 1, r + 1, c0 + 1, { value: "A", size: 12, fill: XL_GRAY });
 
-    [0, 1, 2, 3].forEach((col) => {
+    GRID_COLS.forEach((col) => {
       const d = Math.floor(col / 2);
       const cs = c0 + 2 + col * 2;
-      const keyB = `${col % 2}-${row}-B`;
-      const keyA = `${col % 2}-${row}-A`;
       box(r, cs, r, cs + 1, {
-        value: on(dollies[d].cells[keyB]),
+        value: on(dollies[d].cells[`${col % 2}-${row}-B`]),
         size: 18,
         shrink: true,
       });
       box(r + 1, cs, r + 1, cs + 1, {
-        value: on(dollies[d].cells[keyA]),
+        value: on(dollies[d].cells[`${col % 2}-${row}-A`]),
         size: 18,
         fill: XL_GRAY,
         shrink: true,
@@ -394,16 +409,12 @@ const drawHalf = (ws, box, t, c0, titleText, titleFill, sec, defaultType) => {
 
 // One block = left (From) + right (To) side by side, 17 rows tall
 const drawBlock = (ws, box, t, leftSec, rightSec, defaultType) => {
-  drawHalf(ws, box, t, 1, XL_TITLE_LEFT, "FF92D050", leftSec, defaultType);
-  drawHalf(ws, box, t, 12, XL_TITLE_RIGHT, "FFFFFF00", rightSec, defaultType);
+  drawHalf(box, t, 1, XL_TITLE_LEFT, "FF92D050", leftSec, defaultType);
+  drawHalf(box, t, 12, XL_TITLE_RIGHT, "FFFFFF00", rightSec, defaultType);
 
-  const heights = [15, 15, 33.75, 33.75, 33.75, 15, 15];
-  heights.forEach((h, i) => {
+  BLOCK_ROW_HEIGHTS.forEach((h, i) => {
     ws.getRow(t + i).height = h;
   });
-  for (let i = 7; i <= 16; i += 1) ws.getRow(t + i).height = 24;
-  ws.getRow(t + 17).height = 12;
-  ws.getRow(t + 18).height = 12;
 };
 
 const downloadWorkbook = async (wb, filename) => {
@@ -461,7 +472,7 @@ const exportAllRoutes = async (routes, dollyData) => {
           type: item.type,
           dollies:
             dollyData[sectionKey(item.consignmentId, item.type)] ||
-            emptyDollies(),
+            EMPTY_DOLLIES,
         }
       : null;
 
@@ -506,13 +517,8 @@ const removeSectionFromRoutes = (routes, consId, type) =>
     ...r,
     subRoutes: r.subRoutes.map((sr) => ({
       ...sr,
-      from:
-        sr.from && sr.from.consignmentId === consId && sr.from.type === type
-          ? null
-          : sr.from,
-      tos: sr.tos.filter(
-        (t) => !(t.consignmentId === consId && t.type === type)
-      ),
+      from: isSection(sr.from, consId, type) ? null : sr.from,
+      tos: sr.tos.filter((t) => !isSection(t, consId, type)),
     })),
   }));
 
@@ -798,7 +804,7 @@ const DollyDialog = ({
               {dollyHead(1)}
             </tr>
             <tr>
-              {["A", "B", "C", "D"].map((l) => (
+              {COL_LETTERS.map((l) => (
                 <th key={l} className="dolly-colhead">
                   {l}
                 </th>
@@ -818,7 +824,7 @@ const DollyDialog = ({
                     </td>
                   )}
                   <td className="dolly-level">{level}</td>
-                  {[0, 1, 2, 3].map((col) => {
+                  {GRID_COLS.map((col) => {
                     const d = Math.floor(col / 2);
                     const key = `${col % 2}-${row}-${level}`;
                     return (
@@ -867,6 +873,16 @@ const App = () => {
   const [syncError, setSyncError] = useState("");
   const fileInputRef = useRef(null);
 
+  // Sets all data states at once (and cancels any drag in progress)
+  const applyState = useCallback((s) => {
+    setConsignments(s.consignments);
+    setSuggestions(s.suggestions);
+    setRoutes(s.routes);
+    setRoutesNeeded(s.routesNeeded);
+    setDollyData(s.dollyData);
+    setDraggedSection(null);
+  }, []);
+
   // Live sync: load saved state on start and whenever another computer saves
   useEffect(() => {
     const slowTimer = setTimeout(() => {
@@ -878,13 +894,7 @@ const App = () => {
       (snap) => {
         if (snap.metadata.hasPendingWrites) return; // ignore our own writes
         try {
-          const s = normalizeSavedState(snap.exists() ? snap.data() : {});
-          setConsignments(s.consignments);
-          setSuggestions(s.suggestions);
-          setRoutes(s.routes);
-          setRoutesNeeded(s.routesNeeded);
-          setDollyData(s.dollyData);
-          setDraggedSection(null);
+          applyState(normalizeSavedState(snap.exists() ? snap.data() : {}));
           if (!snap.exists() && fileInputRef.current) {
             fileInputRef.current.value = "";
           }
@@ -907,7 +917,7 @@ const App = () => {
       clearTimeout(slowTimer);
       unsub();
     };
-  }, []);
+  }, [applyState]);
 
   useEffect(() => {
     if (!saveStatus || saveStatus === "Saving…" || saveStatus === "Exporting…")
@@ -936,7 +946,7 @@ const App = () => {
     if (!dollyTarget) return;
     const key = sectionKey(dollyTarget.id, dollyTarget.type);
     setDollyData((prev) => {
-      const current = prev[key] || emptyDollies();
+      const current = prev[key] || EMPTY_DOLLIES;
       return {
         ...prev,
         [key]: current.map((d, i) => (i === idx ? { ...d, ...patch } : d)),
@@ -946,13 +956,8 @@ const App = () => {
 
   const clearEverything = async () => {
     setShowClearDialog(false);
-    setConsignments([]);
-    setSuggestions([]);
-    setRoutes([]);
-    setDollyData({});
+    applyState(EMPTY_STATE);
     setDollyTarget(null);
-    setDraggedSection(null);
-    setRoutesNeeded(0);
     setSaveStatus("");
     if (fileInputRef.current) fileInputRef.current.value = "";
     try {
@@ -1036,15 +1041,10 @@ const App = () => {
     setRoutes((prev) =>
       updateSubRoute(prev, routeId, subRouteId, (sr) =>
         role === "from"
-          ? sr.from && sr.from.consignmentId === consId && sr.from.type === type
+          ? isSection(sr.from, consId, type)
             ? { ...sr, from: null }
             : sr
-          : {
-              ...sr,
-              tos: sr.tos.filter(
-                (t) => !(t.consignmentId === consId && t.type === type)
-              ),
-            }
+          : { ...sr, tos: sr.tos.filter((t) => !isSection(t, consId, type)) }
       )
     );
   };
@@ -1067,15 +1067,17 @@ const App = () => {
           .size;
         const needed = Math.max(0, count - MAX_CONSIGNMENTS);
 
-        setConsignments(consignmentSummaries);
-        setSuggestions(
-          generateConsolidationSuggestions(sectionsByShipment, needed)
-        );
-        setRoutes(makeRoutes(needed));
-        setRoutesNeeded(needed);
-        setDollyData({});
+        applyState({
+          consignments: consignmentSummaries,
+          suggestions: generateConsolidationSuggestions(
+            sectionsByShipment,
+            needed
+          ),
+          routes: makeRoutes(needed),
+          routesNeeded: needed,
+          dollyData: {},
+        });
         setDollyTarget(null);
-        setDraggedSection(null);
         setSaveStatus("Not saved yet");
       },
     });
@@ -1365,7 +1367,7 @@ const App = () => {
                               </div>
                             </td>
                             <td className="to-cell">
-                              {(s.moves || []).map((m, mIdx) => (
+                              {asArray(s.moves).map((m, mIdx) => (
                                 <div key={mIdx} className="move-item">
                                   <span className="arrow">↳</span>
                                   <span className="qty-badge">{m.qty}</span>
@@ -1397,7 +1399,7 @@ const App = () => {
           role={dollyTarget.role}
           dollies={
             dollyData[sectionKey(dollyTarget.id, dollyTarget.type)] ||
-            emptyDollies()
+            EMPTY_DOLLIES
           }
           onChange={updateDolly}
           onClose={() => setDollyTarget(null)}
